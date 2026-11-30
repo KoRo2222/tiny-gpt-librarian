@@ -47,7 +47,7 @@ def main() -> None:
     ap.add_argument("--accelerator", default="TpuV5E8", help="e.g. TpuV5E8, NvidiaTeslaT4, or none (CPU only)")
     ap.add_argument("--continue", dest="cont", action="store_true", help="attach the previous output")
     ap.add_argument("--no-smoke", action="store_true", help="skip the toy-size run of every stage")
-    ap.add_argument("--extra", default="", help="arguments added to the real run (e.g. \"--full-index\")")
+    ap.add_argument("--extra", default="", help="arguments added to the real run (write --extra=--full-index)")
     args = ap.parse_args()
 
     git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()  # noqa: E731

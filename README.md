@@ -513,7 +513,7 @@ python -m venv .venv
 
 Rust版をビルドしなくても、Python版だけで動きます(`backend="python"`)。ただし、Rust版のテストは失敗します。
 
-**KaggleのTPUで全段階を自動で実行する**: `python scripts/kaggle_submit.py` で、`kaggle/pipeline_kernel.py` を今のコミットに固定してKaggleに提出し、TPU v5e-8(の1チップ)で実行させます(Kaggle CLIと `~/.kaggle/kaggle.json` が必要です。コミットはGitHubにプッシュ済みである必要があります)。カーネルはまず全段階を小さな設定で数分ずつ試し、通ったら本番に入ります。途中で止まったら `--continue` を付けて提出し直すと、前回の出力から続きを再開します。`--accelerator NvidiaTeslaT4` でGPU、`--accelerator none` でCPUだけでも動きます(`--no-smoke` で試運転を省き、`--extra "--full-index"` のように本番の引数を足せます)。
+**KaggleのTPUで全段階を自動で実行する**: `python scripts/kaggle_submit.py` で、`kaggle/pipeline_kernel.py` を今のコミットに固定してKaggleに提出し、TPU v5e-8(の1チップ)で実行させます(Kaggle CLIと `~/.kaggle/kaggle.json` が必要です。コミットはGitHubにプッシュ済みである必要があります)。カーネルはまず全段階を小さな設定で数分ずつ試し、通ったら本番に入ります。途中で止まったら `--continue` を付けて提出し直すと、前回の出力から続きを再開します。`--accelerator NvidiaTeslaT4` でGPU、`--accelerator none` でCPUだけでも動きます(`--no-smoke` で試運転を省き、`--extra=--full-index` のように本番の引数を足せます)。
 
 **Kaggleのノートブックで全段階を自動で実行する**: Kaggleで [notebooks/kaggle_pipeline.ipynb](notebooks/kaggle_pipeline.ipynb) を読み込み、Accelerator を GPU(T4 x2 または P100)、Internet を On にして、「Save Version」→「Save & Run All (Commit)」で実行します。実行はKaggleのサーバーで続くので、ブラウザもPCも閉じてかまいません。`scripts/run_pipeline.py` がデータの準備(jawiki全22シャードのダウンロードを含む)→ 事前学習 → 検索の索引 → SFTデータ → SFTと評価を順に行い、結果はノートブックの Output に出ます。Kaggleの1回の上限(12時間)より前に学習を止めて正常に終わるので、続きは前回の出力を入力に追加して実行し直せば再開します。
 
