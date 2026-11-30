@@ -90,3 +90,24 @@ def to_sft_examples(items: Sequence[JSQuADItem]) -> list:
 
     return [SFTExample(it.question, it.question, (Doc(it.title, None, it.text),), it.answers[0], -1)
             for it in items]
+
+
+def evaluate_jsquad_open(
+    model, tokenizer, index, items: Sequence[JSQuADItem], k: int = 3, use_model_query: bool = True,
+    log: Callable[[str], None] | None = None,
+) -> dict[str, float]:
+    """JSQuAD without its paragraph: the model searches the index (with its
+    own query, or the question) and answers from the top k paragraphs.
+    Adds "answer_in_docs": a reference answer appears in what was found."""
+    from webbot.sft.agent import ask
+
+    totals = Counter()
+    for i, item in enumerate(items):
+        reply = ask(model, tokenizer, index, item.question, k, use_model_query=use_model_query)
+        totals.update(score(reply.answer, item.answers))
+        totals["answer_in_docs"] += any(a in d.text for a in item.answers for d in reply.docs)
+        if log is not None and i < 5:
+            log(f"Q: {item.question} | query: {reply.query} | found: {[d.title for d in reply.docs]} "
+                f"| gold: {' / '.join(item.answers)} | pred: {reply.answer}")
+    keys = ("exact_match", "f1", "contains_answer", "answer_in_docs")
+    return {key: totals[key] / len(items) for key in keys} if items else {}

@@ -55,6 +55,7 @@ scripts/
   build_index.py   段落の検索索引を作る
   eval_retrieval.py  検索を評価する
   build_full_index.py  全シャードの検索索引を作る
+  eval_full.py     全Wikipediaの索引で、検索から答えまでを評価する(auto-wiki-qa、段落を渡さないJSQuAD)
   pretrain.py      事前学習(--resume で中断した続きから)
   make_sft_data.py SFTデータを作る
   sft.py           SFT(--resume で中断した続きから)と、評価用の質問での完全一致
@@ -209,6 +210,7 @@ tests/             テスト
 - **Wikipedia全体の索引**(`scripts/build_full_index.py`、`webbot.retrieval.sharded`): 約1,000万段落になると、語の辞書とPythonのリストで転置索引を作る方式はメモリに収まりません。そこで、文字bigramを64ビットの整数(1文字目の文字コード×2²¹+2文字目の文字コード)で表して、索引の作成をnumpyでまとめて行い、シャードを最大40万段落ずつのセグメントに分けて、セグメントごとの配列をディスクに置き、メモリマップで読みます。BM25の統計(文書数・平均の長さ・語ごとの文書頻度)は全セグメントを合わせた値を使うので、スコアと順位(同点の順を含む)は1つの索引で検索した場合と同じです。段落の本文はセグメントごとのArrowファイルに置き、検索結果の行だけを読みます
   - jawikiの1シャード(39万段落)では、作成24秒・ディスク0.40GB・作成時のメモリのピーク+3.6GB、1問19msで、これまでの索引(21ms)と実際の質問300問で上位3件が完全に一致しました
   - テストでは、整数の語を文字に戻すと文字bigramの切り出しと一致すること、ランダムなコーパスを1〜3個のセグメントに分けても、スコアと上位k件がこれまでの索引と完全に一致することを確かめています
+  - 全22シャードの索引は約11GBになるので、手元には置かず、Kaggleの上で作って評価にだけ使います(`scripts/run_pipeline.py --full-index`。生データと索引は作業用の領域に置き、索引を作ったら生データは消し、出力には評価の結果だけを残します)。評価は、手元の索引と同じシャードの記事についてのauto-wiki-qaの評価用の質問と、JSQuADの検証用を段落なしで検索させて答えさせるもの(`webbot.eval.evaluate_jsquad_open`)です
 - **検索の評価**(`scripts/eval_retrieval.py`): auto-wiki-qaの質問を検索し、上位k件に「質問の根拠になった段落」(同じ記事で、根拠の文章と重なる段落)があるか(gold@k)と、「答えの文字列を含む段落」があるか(answer@k。抜き出し型で答えるにはこちらが必要)を数えます
 - テストでは、BM25のスコアを「文書ごと・語ごとに式どおり計算する素朴な実装」とランダムなコーパスと k1・b で比べています。ほかに、珍しい語ほど効くこと、同じ出現回数なら短い文書が上に来ること(b = 0 なら同点)、出現回数の効きが頭打ちになること、上位k件が同点を含めて全件の並べ替えと一致すること、事前学習データを復号すると元の記事が区切りトークン付きでそのまま戻ること、評価の数え方が手計算と一致することを確かめています
 
@@ -511,7 +513,7 @@ python -m venv .venv
 
 Rust版をビルドしなくても、Python版だけで動きます(`backend="python"`)。ただし、Rust版のテストは失敗します。
 
-**KaggleのTPUで全段階を自動で実行する**: `python scripts/kaggle_submit.py` で、`kaggle/pipeline_kernel.py` を今のコミットに固定してKaggleに提出し、TPU v5e-8(の1チップ)で実行させます(Kaggle CLIと `~/.kaggle/kaggle.json` が必要です。コミットはGitHubにプッシュ済みである必要があります)。カーネルはまず全段階を小さな設定で数分ずつ試し、通ったら本番に入ります。途中で止まったら `--continue` を付けて提出し直すと、前回の出力から続きを再開します。`--accelerator NvidiaTeslaT4` でGPUでも動きます。
+**KaggleのTPUで全段階を自動で実行する**: `python scripts/kaggle_submit.py` で、`kaggle/pipeline_kernel.py` を今のコミットに固定してKaggleに提出し、TPU v5e-8(の1チップ)で実行させます(Kaggle CLIと `~/.kaggle/kaggle.json` が必要です。コミットはGitHubにプッシュ済みである必要があります)。カーネルはまず全段階を小さな設定で数分ずつ試し、通ったら本番に入ります。途中で止まったら `--continue` を付けて提出し直すと、前回の出力から続きを再開します。`--accelerator NvidiaTeslaT4` でGPU、`--accelerator none` でCPUだけでも動きます(`--no-smoke` で試運転を省き、`--extra "--full-index"` のように本番の引数を足せます)。
 
 **Kaggleのノートブックで全段階を自動で実行する**: Kaggleで [notebooks/kaggle_pipeline.ipynb](notebooks/kaggle_pipeline.ipynb) を読み込み、Accelerator を GPU(T4 x2 または P100)、Internet を On にして、「Save Version」→「Save & Run All (Commit)」で実行します。実行はKaggleのサーバーで続くので、ブラウザもPCも閉じてかまいません。`scripts/run_pipeline.py` がデータの準備(jawiki全22シャードのダウンロードを含む)→ 事前学習 → 検索の索引 → SFTデータ → SFTと評価を順に行い、結果はノートブックの Output に出ます。Kaggleの1回の上限(12時間)より前に学習を止めて正常に終わるので、続きは前回の出力を入力に追加して実行し直せば再開します。
 

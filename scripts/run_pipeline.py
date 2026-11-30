@@ -10,6 +10,10 @@ commit, which keeps running with the browser closed):
     6. add JSQuAD's training questions   -> <work>/sft_jsquad
     7. fine-tune on that, from the base   -> <work>/runs/sft_jsquad
     8. score both on JSQuAD dev           -> <work>/runs/{sft,sft_jsquad}/jsquad.json
+    with --full-index, also:
+    9. index all of Wikipedia (scratch) and evaluate the latest model
+       against it (auto-wiki-qa test, JSQuAD dev without its paragraph)
+                                          -> <work>/runs/full/eval.json
 
 <work> keeps what is worth saving (token files, checkpoints, logs); raw
 downloads go to <scratch>. Each stage is skipped when its output already
@@ -77,6 +81,10 @@ def build_parser() -> argparse.ArgumentParser:
     j.add_argument("--jsquad-raw", default=None, help="directory with train-v1.3.json and valid-v1.3.json")
     j.add_argument("--sft-jsquad-steps", type=int, default=8000)
     j.add_argument("--jsquad-eval-limit", type=int, default=None)
+    f = ap.add_argument_group("all of Wikipedia (with --full-index)")
+    f.add_argument("--full-index", action="store_true",
+                   help="index every --shards shard (in scratch) and evaluate the latest model against it")
+    f.add_argument("--full-eval-limit", type=int, default=None, help="questions per evaluation")
     return ap
 
 
@@ -269,11 +277,41 @@ class Pipeline:
                 return False
         return True
 
+    def full_index_eval(self) -> bool:
+        out = self.work / "runs" / "full" / "eval.json"
+        if out.exists():
+            self.log("full-index eval: already done")
+            return True
+        index = self.scratch / "index_full"
+        raw = self._linked_dir("jawiki_all", [self.jawiki_shard(i) for i in parse_shards(self.args.shards)])
+        if not self.run("full index", ["scripts/build_full_index.py", "--raw", str(raw), "--out", str(index)]):
+            return False
+        # The index holds the paragraphs: the downloaded shards can go (all but
+        # the one whose articles pick the questions). Given local files stay.
+        shutil.rmtree(raw, ignore_errors=True)
+        keep = shard_name(self.args.retrieval_shard)
+        for f in (self.scratch / "jawiki").glob("*.parquet"):
+            if f.name != keep:
+                f.unlink()
+        name = "sft_jsquad" if (self.work / "runs" / "sft_jsquad" / "DONE").exists() else "sft"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        limit = ["--limit", str(self.args.full_eval_limit)] if self.args.full_eval_limit else []
+        self.log(f"full-index eval of {name}")
+        return self.run("full-index eval", [
+            "scripts/eval_full.py", "--model", str(self.work / "runs" / name / "checkpoint.pt"),
+            "--tokenizer", str(self.work / "data" / "tokenizer.json"), "--index", str(index),
+            "--qa", str(self.qa_dir()), "--articles", str(self.jawiki_shard(self.args.retrieval_shard)),
+            "--jsquad", str(self.jsquad_file("valid-v1.3.json")), "--out-json", str(out),
+            "--threads", str(min(self.args.workers, 32)), *limit,
+        ])
+
     def __call__(self) -> bool:
         self.resume()
         stages = [self.prepare, self.pretrain, self.sft_data, self.sft]
         if self.args.jsquad:
             stages += [self.sft_jsquad_data, self.sft_jsquad, self.jsquad_eval]
+        if self.args.full_index:
+            stages.append(self.full_index_eval)
         for stage in stages:
             if not stage():
                 self.log("unfinished: run again with --resume-from <this run's output> to continue")

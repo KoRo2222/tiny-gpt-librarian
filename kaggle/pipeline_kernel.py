@@ -15,9 +15,11 @@ import time
 
 REPO = "https://github.com/KoRo2222/tiny-gpt-librarian"
 COMMIT = "__COMMIT__"
+SMOKE = __SMOKE__  # run every stage at toy size first
+EXTRA_ARGS = "__EXTRA__"  # added to the real run's command line
 CODE = "/tmp/webbot_code"
 WORK = "/kaggle/working"
-DEADLINE_HOURS = float(os.environ.get("WEBBOT_DEADLINE_HOURS", "8.0"))  # TPU sessions end at 9 h
+DEADLINE_HOURS = __DEADLINE__  # stop training before the session ends (TPU 9 h, CPU/GPU 12 h)
 LIBTPU = "https://storage.googleapis.com/libtpu-releases/index.html"
 START = time.monotonic()
 
@@ -75,20 +77,21 @@ pipeline = f"{sys.executable} {CODE}/scripts/run_pipeline.py --scratch /tmp/webb
 smoke = (f"{pipeline} --work /tmp/smoke --shards 21 --train-tokens {32 * 1024 * 20} --warmup 5 --eval-interval 10 "
          f"--sft-steps 20 --sft-warmup 5 --sft-eval-interval 10 --sft-limit 3000 --test-examples 5 --deadline-hours 1 "
          f"--jsquad --sft-jsquad-steps 20 --jsquad-eval-limit 10")
-smoke_ok = sh(smoke, check=False) == 0 and os.path.exists("/tmp/smoke/runs/sft_jsquad/jsquad.json")
-os.makedirs(f"{WORK}/smoke", exist_ok=True)
-for log in ("pipeline.log", "runs/base/train.log", "runs/sft/train.log"):
-    if os.path.exists(f"/tmp/smoke/{log}"):
-        shutil.copy(f"/tmp/smoke/{log}", f"{WORK}/smoke/{log.replace('/', '_')}")
-if not smoke_ok:
-    sys.exit("the toy-size run failed: see the log above and smoke/ in the output")
+if SMOKE:
+    smoke_ok = sh(smoke, check=False) == 0 and os.path.exists("/tmp/smoke/runs/sft_jsquad/jsquad.json")
+    os.makedirs(f"{WORK}/smoke", exist_ok=True)
+    for log in ("pipeline.log", "runs/base/train.log", "runs/sft/train.log"):
+        if os.path.exists(f"/tmp/smoke/{log}"):
+            shutil.copy(f"/tmp/smoke/{log}", f"{WORK}/smoke/{log.replace('/', '_')}")
+    if not smoke_ok:
+        sys.exit("the toy-size run failed: see the log above and smoke/ in the output")
 
 # 5. the real run, continuing a previous one attached as an input
 # The shallowest pipeline.log is the run's own (smoke/pipeline.log is the toy run's).
 previous = sorted((os.path.dirname(p) for p in glob.glob("/kaggle/input/**/pipeline.log", recursive=True)),
                   key=lambda d: d.count("/"))
 left = DEADLINE_HOURS - (time.monotonic() - START) / 3600
-cmd = f"{pipeline} --work {WORK} --deadline-hours {left:.2f} --jsquad"
+cmd = f"{pipeline} --work {WORK} --deadline-hours {left:.2f} --jsquad {EXTRA_ARGS}"
 if previous:
     cmd += f" --resume-from {previous[0]}"
 sh(cmd, check=False)

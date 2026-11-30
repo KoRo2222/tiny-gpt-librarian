@@ -100,3 +100,18 @@ def test_add_jsquad_extends_only_the_training_split(tmp_path):
     assert train[:3] == [ex] * 3 and [e.question for e in train[3:]] == ["問0", "問1", "問2", "問3"]
     for split in ("val", "test"):
         assert load_jsonl(tmp_path / "out" / f"{split}.jsonl") == load_jsonl(sft / f"{split}.jsonl")
+
+
+def test_open_evaluation_searches_and_scores(monkeypatch):
+    import webbot.sft.agent as agent
+    from webbot.eval import evaluate_jsquad_open
+    from webbot.sft.agent import Reply
+
+    replies = {
+        "q1": Reply("q1", (Doc("梅雨", None, "東アジアで見られる"),), "東アジア"),  # found and right
+        "q2": Reply("q2", (Doc("台風", None, "台風の話"),), "台風"),  # found nothing useful
+    }
+    monkeypatch.setattr(agent, "ask", lambda model, tok, index, q, k, use_model_query=True: replies[q])
+    items = [JSQuADItem("1", "q1", "梅雨", "", ("東アジア",)), JSQuADItem("2", "q2", "梅雨", "", ("沖縄",))]
+    result = evaluate_jsquad_open(None, None, None, items)
+    assert result == {"exact_match": 0.5, "f1": 0.5, "contains_answer": 0.5, "answer_in_docs": 0.5}

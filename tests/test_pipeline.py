@@ -130,6 +130,11 @@ def test_kaggle_kernel_is_pinned_to_the_commit():
     _, gpu = submit.kernel_files("abc1234", "someone", "webbot-pipeline", "NvidiaTeslaT4", cont=True)
     assert gpu["enable_gpu"] and not gpu["enable_tpu"]
     assert gpu["kernel_sources"] == ["someone/webbot-pipeline"]  # continue from the last output
+    assert "SMOKE = True" in code and 'EXTRA_ARGS = ""' in code and "DEADLINE_HOURS = 8.0" in code
+    cpu_code, cpu = submit.kernel_files("abc1234", "someone", "webbot-pipeline", "none", cont=True,
+                                        smoke=False, extra="--full-index")
+    assert not cpu["enable_gpu"] and not cpu["enable_tpu"]
+    assert "SMOKE = False" in cpu_code and 'EXTRA_ARGS = "--full-index"' in cpu_code and "DEADLINE_HOURS = 11.0" in cpu_code
 
 
 def _jsquad_files(root):
@@ -150,8 +155,12 @@ def test_jsquad_stages(raw, tmp_path):
     import json
 
     work = tmp_path / "work"
-    extra = ["--jsquad", "--jsquad-raw", str(_jsquad_files(tmp_path / "jsquad")), "--sft-jsquad-steps", "6"]
+    extra = ["--jsquad", "--jsquad-raw", str(_jsquad_files(tmp_path / "jsquad")), "--sft-jsquad-steps", "6",
+             "--full-index", "--full-eval-limit", "2"]
     assert pipeline.main(_args(raw, work, tmp_path / "scratch", *extra))
+    # The full-index evaluation uses the latest model: the one with JSQuAD.
+    full = json.loads((work / "runs" / "full" / "eval.json").read_text(encoding="utf-8"))
+    assert Path(full["model"]).parent.name == "sft_jsquad"
     train = load_jsonl(work / "sft_jsquad" / "train.jsonl")
     assert sum(ex.article_id == -1 for ex in train) == 6  # the JSQuAD questions
     assert (work / "runs" / "sft_jsquad" / "DONE").exists()
@@ -166,3 +175,20 @@ def test_jsquad_stages(raw, tmp_path):
     for stage in ("SFT data with JSQuAD: already made", "SFT (sft_jsquad): already done",
                   "JSQuAD eval of sft: already done", "JSQuAD eval of sft_jsquad: already done"):
         assert stage in log
+
+
+def test_full_index_stage(raw, tmp_path):
+    import json
+
+    work = tmp_path / "work"
+    jsquad = _jsquad_files(tmp_path / "jsquad")
+    extra = ["--full-index", "--jsquad-raw", str(jsquad), "--full-eval-limit", "3"]
+    assert pipeline.main(_args(raw, work, tmp_path / "scratch", *extra))
+    result = json.loads((work / "runs" / "full" / "eval.json").read_text(encoding="utf-8"))
+    assert result["index_paragraphs"] == 20 + 32  # both shards
+    for name in ("auto-wiki-qa, model query", "auto-wiki-qa, question as query", "JSQuAD open, model query"):
+        assert result[name]["questions"] == 3 and 0 <= result[name]["exact_match"] <= 1
+    assert "answer_in_docs" in result["JSQuAD open, model query"]
+    assert len(list(raw[0].glob("*.parquet"))) == 2  # given raw files are never deleted
+    assert pipeline.main(_args(raw, work, tmp_path / "scratch", *extra))
+    assert "full-index eval: already done" in (work / "pipeline.log").read_text(encoding="utf-8")
